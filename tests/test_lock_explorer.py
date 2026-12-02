@@ -1,7 +1,9 @@
 """Check the optional third-party patch fails safely and settings persist."""
 import importlib.util
 from pathlib import Path
+from subprocess import CompletedProcess
 import unittest
+from unittest.mock import patch
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,7 +45,8 @@ class BridgeTests(unittest.TestCase):
             path.write_text(source)
             backup = directory / 'Service.qml.before-omawallswitcher'
             backup.write_text('earlier version')
-            self.assertTrue(bridge.install(directory))
+            with patch.object(bridge.subprocess, 'run', return_value=CompletedProcess([], 0)):
+                self.assertTrue(bridge.install(directory))
             self.assertEqual(backup.read_text(), 'earlier version')
             backups = list(directory.glob('Service.qml.before-omawallswitcher.*'))
             self.assertEqual(len(backups), 1)
@@ -61,4 +64,24 @@ class BridgeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bridge.install(directory)
             self.assertEqual(path.read_text(), 'unsupported layout')
+            self.assertEqual(list(directory.iterdir()), [path])
+
+    def test_failed_validation_preserves_original(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            path = directory / 'Service.qml'
+            path.write_text('original')
+
+            def reject(command, **kwargs):
+                staged = Path(command[-1])
+                self.assertEqual(staged.parent, directory)
+                self.assertEqual(staged.read_text(), 'invalid replacement')
+                self.assertEqual(path.read_text(), 'original')
+                return CompletedProcess(command, 1, stderr='syntax error')
+
+            with patch.object(bridge, 'patched', return_value='invalid replacement'):
+                with patch.object(bridge.subprocess, 'run', side_effect=reject):
+                    with self.assertRaisesRegex(ValueError, 'syntax error'):
+                        bridge.install(directory)
+            self.assertEqual(path.read_text(), 'original')
             self.assertEqual(list(directory.iterdir()), [path])

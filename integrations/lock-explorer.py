@@ -4,6 +4,7 @@ import argparse
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 
 MARKER = '  // OmaWallSwitcher optional per-monitor wallpapers.'
@@ -77,14 +78,35 @@ def install(directory):
     result = patched(original)
     if result == original:
         return False
-    backup = path.with_name('Service.qml.before-omawallswitcher')
-    if backup.exists():
-        # Keep every earlier backup when a plugin update replaces the bridge.
-        fd, name = tempfile.mkstemp(prefix=backup.name + '.', dir=directory)
-        os.close(fd)
-        backup = Path(name)
-    shutil.copy2(path, backup)
-    path.write_text(result)
+    with tempfile.NamedTemporaryFile(
+        mode='w', prefix='.omawallswitcher-', suffix='.qml', dir=directory, delete=False
+    ) as staged_file:
+        staged = Path(staged_file.name)
+        try:
+            staged_file.write(result)
+            staged_file.flush()
+            os.fsync(staged_file.fileno())
+            staged_file.close()
+            # Parse without loading or executing the lock service.
+            validation = subprocess.run(
+                ['/usr/lib/qt6/bin/qmlformat', '--ignore-settings', str(staged)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=15,
+            )
+            if validation.returncode:
+                raise ValueError('Lock Explorer bridge QML validation failed: ' + validation.stderr.strip())
+            if path.read_text() != original:
+                raise ValueError('Lock Explorer changed during validation. Retry the bridge installation.')
+            shutil.copymode(path, staged)
+            backup = path.with_name('Service.qml.before-omawallswitcher')
+            if backup.exists():
+                # Keep every earlier backup when a plugin update replaces the bridge.
+                fd, name = tempfile.mkstemp(prefix=backup.name + '.', dir=directory)
+                os.close(fd)
+                backup = Path(name)
+            shutil.copy2(path, backup)
+            staged.replace(path)
+        finally:
+            staged.unlink(missing_ok=True)
     return True
 
 
