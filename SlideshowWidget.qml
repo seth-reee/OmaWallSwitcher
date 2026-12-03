@@ -89,6 +89,17 @@ Ui.BarWidget {
                 foreground: root.bar.foreground
                 onClicked: { root.opened = false; root.service?.configure() }
             }
+            Ui.Button {
+                text: "Use current theme"
+                foreground: root.bar.foreground
+                onClicked: root.service?.useThemeFolder()
+            }
+            Ui.Button {
+                text: "Clear folder"
+                foreground: root.bar.foreground
+                enabled: !!root.service?.folder
+                onClicked: root.service?.clearFolder()
+            }
             Text {
                 text: "Minutes between wallpapers (1–1440)"
                 textFormat: Text.PlainText
@@ -98,6 +109,7 @@ Ui.BarWidget {
             }
             Ui.TextField {
                 id: minutesInput
+                maximumLength: 4
                 width: parent.width
                 text: String(root.service?.minutes || 5)
                 foreground: root.bar.foreground

@@ -82,6 +82,20 @@ Item {
         control.command = ["python3", helper, "configure"]
         control.running = true
     }
+    function clearFolder() {
+        if (control.running) return
+        advance.running = false
+        wallpapers = []
+        displayedWallpapers = ({})
+        count = 0
+        control.command = ["python3", helper, "clear"]
+        control.running = true
+    }
+    function useThemeFolder() {
+        if (control.running) return
+        control.command = ["python3", helper, "theme-folder"]
+        control.running = true
+    }
     function setMinutes(value) {
         if (control.running) return
         control.command = ["python3", helper, "interval", "--minutes", String(value)]
@@ -110,7 +124,12 @@ Item {
                 root.fit = ["normal", "vertical", "horizontal", "stretch"].indexOf(data.fit) >= 0 ? data.fit : "normal"
                 root.error = ""
                 if (changed && root.folder) Qt.callLater(root.next)
-                if (!root.folder) root.wallpapers = []
+                if (!root.folder) {
+                    advance.running = false
+                    root.wallpapers = []
+                    root.displayedWallpapers = ({})
+                    root.count = 0
+                }
             } catch (e) { root.error = "Invalid slideshow configuration" }
         }
     }
@@ -127,6 +146,7 @@ Item {
             onStreamFinished: {
                 try {
                     var data = JSON.parse(text)
+                    if (!root.folder) return
                     root.wallpapers = data.paths
                     root.count = data.count
                     root.error = ""

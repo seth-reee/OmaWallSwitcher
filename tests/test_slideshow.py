@@ -142,6 +142,27 @@ class SlideshowTests(unittest.TestCase):
             self.run_action('configure')
         self.assertEqual(slideshow.CONFIG.read_bytes(), before)
 
+    def test_clear_preserves_preferences(self):
+        slideshow.save({'folder': '/wallpapers', 'minutes': 12, 'fit': 'vertical'})
+        self.run_action('clear')
+        self.assertEqual(slideshow.load(), {'folder': '', 'minutes': 12,
+                                          'fit': 'vertical', 'paused': True})
+
+    def test_current_theme_folder_and_missing_theme(self):
+        backgrounds = self.folder / '.local/state/omarchy/current/theme/backgrounds'
+        backgrounds.mkdir(parents=True)
+        (backgrounds / 'image.png').touch()
+        slideshow.save({'minutes': 12})
+        with patch.object(slideshow.Path, 'home', return_value=self.folder):
+            self.run_action('theme-folder')
+            self.assertEqual(slideshow.load()['folder'], str(backgrounds))
+            self.assertEqual(slideshow.load()['minutes'], 12)
+            (backgrounds / 'image.png').unlink()
+            before = slideshow.CONFIG.read_bytes()
+            with self.assertRaises(ValueError):
+                self.run_action('theme-folder')
+            self.assertEqual(slideshow.CONFIG.read_bytes(), before)
+
     def test_missing_and_empty_folders(self):
         with self.assertRaises(ValueError):
             self.run_action('next')

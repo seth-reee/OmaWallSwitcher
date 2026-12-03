@@ -25,6 +25,12 @@ Images cycle in filename order. Add images directly to the selected folder;
 subfolders are not included. Supported formats are JPG, JPEG, PNG, WebP, BMP,
 and AVIF, depending on your installed Qt image plugins.
 
+**Use current theme** selects the active theme's `backgrounds` folder and starts
+its slideshow. This is a one-time selection; click again after switching themes.
+An empty or missing theme folder leaves the previous selection unchanged.
+**Clear folder** stops the slideshow and removes its wallpaper overlay, revealing
+Omarchy's normal background. It preserves the interval and fitting preferences.
+
 ## Controls
 
 | Action | Result |

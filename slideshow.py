@@ -101,7 +101,7 @@ def ensure_lock_bridge():
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['configure', 'interval', 'next', 'toggle', 'fit', 'lock-screen', 'ensure-lock-bridge'])
+    parser.add_argument('action', choices=['configure', 'clear', 'theme-folder', 'interval', 'next', 'toggle', 'fit', 'lock-screen', 'ensure-lock-bridge'])
     parser.add_argument('--enabled', choices=['true', 'false'])
     parser.add_argument('--fit', choices=FIT_MODES)
     parser.add_argument('--folder')
@@ -125,6 +125,14 @@ def main():
         if not 1 <= minutes <= 1440:
             raise ValueError('Interval must be between 1 and 1440 minutes.')
         config.update({'folder': str(Path(folder).expanduser().resolve()), 'minutes': minutes, 'paused': False})
+        save(config)
+    elif args.action == 'clear':
+        config.update({'folder': '', 'paused': True})
+        save(config)
+    elif args.action == 'theme-folder':
+        folder = Path.home() / '.local/state/omarchy/current/theme/backgrounds'
+        images(folder)
+        config.update({'folder': str(folder.resolve()), 'paused': False})
         save(config)
     elif args.action == 'interval':
         if args.minutes is None or not 1 <= args.minutes <= 1440:
