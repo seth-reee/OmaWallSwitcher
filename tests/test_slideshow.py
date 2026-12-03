@@ -163,6 +163,18 @@ class SlideshowTests(unittest.TestCase):
                 self.run_action('theme-folder')
             self.assertEqual(slideshow.CONFIG.read_bytes(), before)
 
+    def test_clipboard_transfer_is_bounded_and_times_out(self):
+        import time
+        def read(code, timeout=1):
+            return slideshow.clipboard_minutes([sys.executable, '-c', code], timeout)
+        self.assertEqual(read("print('1440', end='')"), 1440)
+        for value in ['0', '1441', '12x', '12345', '']:
+            self.assertIsNone(read("print(" + repr(value) + ", end='')"))
+        self.assertIsNone(read("import os; os.write(1, b'1' * 1000000)"))
+        started = time.monotonic()
+        self.assertIsNone(read("import time; time.sleep(10)", 0.1))
+        self.assertLess(time.monotonic() - started, 2)
+
     def test_missing_and_empty_folders(self):
         with self.assertRaises(ValueError):
             self.run_action('next')

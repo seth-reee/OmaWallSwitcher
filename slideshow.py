@@ -5,6 +5,8 @@ import html
 import json
 import os
 import runpy
+import selectors
+import time
 import shutil
 from pathlib import Path
 import subprocess
@@ -99,9 +101,39 @@ def ensure_lock_bridge():
                        capture_output=True, text=True, timeout=15)
 
 
+def clipboard_minutes(command=None, timeout=1.0):
+    """Read a tiny clipboard payload outside the shell; never drain an unbounded pipe."""
+    command = command or ['wl-paste', '--no-newline', '--type', 'text']
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    payload = bytearray()
+    deadline = time.monotonic() + timeout
+    try:
+        with selectors.DefaultSelector() as selector:
+            selector.register(process.stdout, selectors.EVENT_READ)
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not selector.select(remaining):
+                    return None
+                chunk = os.read(process.stdout.fileno(), 5 - len(payload))
+                if not chunk:
+                    break
+                payload.extend(chunk)
+                if len(payload) > 4:
+                    return None
+        if not payload or any(byte < 48 or byte > 57 for byte in payload):
+            return None
+        value = int(payload)
+        return value if 1 <= value <= 1440 else None
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+        process.stdout.close()
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['configure', 'clear', 'theme-folder', 'interval', 'next', 'toggle', 'fit', 'lock-screen', 'ensure-lock-bridge'])
+    parser.add_argument('action', choices=['clipboard-minutes', 'configure', 'clear', 'theme-folder', 'interval', 'next', 'toggle', 'fit', 'lock-screen', 'ensure-lock-bridge'])
     parser.add_argument('--enabled', choices=['true', 'false'])
     parser.add_argument('--fit', choices=FIT_MODES)
     parser.add_argument('--folder')
@@ -109,6 +141,11 @@ def main():
     parser.add_argument('--current', default='')
     parser.add_argument('--screens', type=int, default=1)
     args = parser.parse_args()
+    if args.action == 'clipboard-minutes':
+        value = clipboard_minutes()
+        if value is not None:
+            print(value)
+        return
     config = load()
     if args.action == 'ensure-lock-bridge':
         ensure_lock_bridge()

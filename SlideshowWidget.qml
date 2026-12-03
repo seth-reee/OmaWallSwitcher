@@ -19,6 +19,22 @@ Ui.BarWidget {
             return JSON.stringify({opened: root.opened, serviceAvailable: root.service !== null})
         }
     }
+    function pasteMinutes() {
+        if (clipboardRead.running || !root.service) return
+        clipboardRead.command = ["python3", root.service.helper, "clipboard-minutes"]
+        clipboardRead.running = true
+    }
+    Process {
+        id: clipboardRead
+        stdout: StdioCollector {
+            onStreamFinished: {
+                if (/^[0-9]{1,4}\s*$/.test(text) && Number(text) >= 1 && Number(text) <= 1440) {
+                    minutesInput.text = text.trim()
+                    root.service?.setMinutes(Number(text))
+                }
+            }
+        }
+    }
     implicitWidth: button.implicitWidth
     implicitHeight: button.implicitHeight
     Ui.WidgetButton {
@@ -84,21 +100,34 @@ Ui.BarWidget {
                 font.family: Style.font.family
                 font.pixelSize: Style.font.bodySmall
             }
-            Ui.Button {
-                text: "Choose folder…"
-                foreground: root.bar.foreground
-                onClicked: { root.opened = false; root.service?.configure() }
-            }
-            Ui.Button {
-                text: "Use current theme"
-                foreground: root.bar.foreground
-                onClicked: root.service?.useThemeFolder()
-            }
-            Ui.Button {
-                text: "Clear folder"
-                foreground: root.bar.foreground
-                enabled: !!root.service?.folder
-                onClicked: root.service?.clearFolder()
+            Row {
+                width: parent.width
+                spacing: Style.space(8)
+                Ui.Button {
+                    width: (parent.width - parent.spacing * 2) / 3
+                    text: "Choose…"
+                    tooltipText: "Choose a wallpaper folder"
+                    foreground: root.bar.foreground
+                    bordered: true
+                    onClicked: { root.opened = false; root.service?.configure() }
+                }
+                Ui.Button {
+                    width: (parent.width - parent.spacing * 2) / 3
+                    text: "Theme"
+                    tooltipText: "Use the current theme’s wallpaper folder"
+                    foreground: root.bar.foreground
+                    bordered: true
+                    onClicked: root.service?.useThemeFolder()
+                }
+                Ui.Button {
+                    width: (parent.width - parent.spacing * 2) / 3
+                    text: "Clear"
+                    tooltipText: "Stop the slideshow and reveal the normal background"
+                    foreground: root.bar.foreground
+                    bordered: true
+                    enabled: !!root.service?.folder
+                    onClicked: root.service?.clearFolder()
+                }
             }
             Text {
                 text: "Minutes between wallpapers (1–1440)"
@@ -109,6 +138,20 @@ Ui.BarWidget {
             }
             Ui.TextField {
                 id: minutesInput
+                Keys.priority: Keys.BeforeItem
+                Keys.onPressed: function(event) {
+                    if (event.matches(StandardKey.Paste)
+                        || (event.key === Qt.Key_Insert && (event.modifiers & Qt.ShiftModifier))) {
+                        event.accepted = true
+                        root.pasteMinutes()
+                    }
+                }
+                // Prevent native context-menu and primary-selection paste paths.
+                MouseArea {
+                    anchors.fill: parent
+                    acceptedButtons: Qt.RightButton | Qt.MiddleButton
+                    onClicked: function(mouse) { mouse.accepted = true }
+                }
                 maximumLength: 4
                 width: parent.width
                 text: String(root.service?.minutes || 5)

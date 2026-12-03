@@ -133,3 +133,7 @@ Your image folder is never modified. Saved preferences remain in
 [Omarchy](https://github.com/basecamp/omarchy). Inspired by
 [Omawall](https://github.com/matjam/omawall) and
 [wallpaper-omarchy-manager](https://github.com/guiestrela/wallpaper-omarchy-manager).
+
+Interval paste uses an isolated helper with a five-byte read cap and a one-second
+timeout. Only integers from 1–1440 are accepted. Use Ctrl+V or Shift+Insert;
+context-menu and middle-button paste are disabled for this field.
