@@ -26,6 +26,20 @@ class BridgeTests(unittest.TestCase):
         self.assertIn('  function authenticate() { return pam.start() }', result)
         self.assertEqual(bridge.patched(result), result)
 
+    def test_preview_layouts_preserve_indentation(self):
+        source = ('  property var shell: null\n'
+                  'backgroundUrl: root.locked && !root.sessionLockXray ? root.backgroundUrl : ""\n'
+                  '          backgroundPath: root.backgroundPath\n')
+        for indent in (8, 12):
+            with self.subTest(indent=indent):
+                preview = ' ' * indent + 'backgroundPath: root.backgroundPath\n'
+                result = bridge.patched(source + preview)
+                expected = (' ' * indent
+                            + 'backgroundPath: root.omaWallpaper(previewWindow.screen) || root.backgroundPath')
+                self.assertIn(expected, result.splitlines())
+        with self.assertRaisesRegex(ValueError, 'preview anchor missing or ambiguous'):
+            bridge.patched(source + '        backgroundPath: root.backgroundPath\n' + preview)
+
     def test_unknown_version_is_rejected(self):
         with self.assertRaises(ValueError):
             bridge.patched('  property var shell: null\n')

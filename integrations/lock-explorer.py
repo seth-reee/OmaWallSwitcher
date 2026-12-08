@@ -47,14 +47,23 @@ BRIDGE = '''  // OmaWallSwitcher optional per-monitor wallpapers.
 def patched(source):
     if MARKER in source:
         return source
+    preview_anchors = (
+        '        backgroundPath: root.backgroundPath\n',
+        '            backgroundPath: root.backgroundPath\n',
+    )
+    matches = [line for line in source.splitlines(keepends=True) if line in preview_anchors]
+    if len(matches) != 1:
+        raise ValueError('Unsupported Lock Explorer version: expected preview anchor missing or ambiguous: backgroundPath: root.backgroundPath')
+    preview_anchor = matches[0]
     changes = [
         ('  property var shell: null\n', '  property var shell: null\n\n' + BRIDGE),
         ('backgroundUrl: root.locked && !root.sessionLockXray ? root.backgroundUrl : ""',
          'backgroundUrl: root.locked && !root.sessionLockXray ? root.omaWallpaperUrl(lockSurface.screen) : ""'),
         ('          backgroundPath: root.backgroundPath\n',
          '          backgroundPath: root.omaWallpaper(lockSurface.screen) || root.backgroundPath\n'),
-        ('        backgroundPath: root.backgroundPath\n',
-         '        backgroundPath: root.omaWallpaper(previewWindow.screen) || root.backgroundPath\n'),
+        (preview_anchor,
+         preview_anchor.replace('root.backgroundPath',
+                                'root.omaWallpaper(previewWindow.screen) || root.backgroundPath')),
     ]
     for old, new in changes:
         # Require the exact expected indentation; never patch an unknown layout.
