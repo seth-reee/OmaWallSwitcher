@@ -1,6 +1,8 @@
 """Check the optional third-party patch fails safely and settings persist."""
 import importlib.util
+import os
 from pathlib import Path
+import stat
 from subprocess import CompletedProcess
 import unittest
 from unittest.mock import patch
@@ -99,3 +101,101 @@ class BridgeTests(unittest.TestCase):
                         bridge.install(directory)
             self.assertEqual(path.read_text(), 'original')
             self.assertEqual(list(directory.iterdir()), [path])
+
+    def test_symlinked_source_is_rejected_and_preserved(self):
+        source = ('  property var shell: null\n'
+                  'backgroundUrl: root.locked && !root.sessionLockXray ? root.backgroundUrl : ""\n'
+                  '          backgroundPath: root.backgroundPath\n'
+                  '        backgroundPath: root.backgroundPath\n')
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            target = root / 'real-service.qml'
+            target.write_text(source)
+            directory = root / 'plugin'
+            directory.mkdir()
+            link = directory / 'Service.qml'
+            link.symlink_to(target)
+            with patch.object(bridge.subprocess, 'run', return_value=CompletedProcess([], 0)) as run:
+                with self.assertRaisesRegex(ValueError, 'symlinked'):
+                    bridge.install(directory)
+                run.assert_not_called()
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(os.readlink(link), str(target))
+            self.assertEqual(target.read_text(), source)
+            self.assertEqual(list(directory.iterdir()), [link])
+
+            # Dangling source symlink is also rejected without creating its target.
+            dangling_target = root / 'missing.qml'
+            link.unlink()
+            link.symlink_to(dangling_target)
+            with self.assertRaisesRegex(ValueError, 'symlinked'):
+                bridge.install(directory)
+            self.assertTrue(link.is_symlink())
+            self.assertFalse(dangling_target.exists())
+
+    def test_source_swapped_for_symlink_during_validation_is_rejected(self):
+        source = ('  property var shell: null\n'
+                  'backgroundUrl: root.locked && !root.sessionLockXray ? root.backgroundUrl : ""\n'
+                  '          backgroundPath: root.backgroundPath\n'
+                  '        backgroundPath: root.backgroundPath\n')
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            target = root / 'external.qml'
+            target.write_text(source)
+            directory = root / 'plugin'
+            directory.mkdir()
+            path = directory / 'Service.qml'
+            path.write_text(source)
+
+            def swap_to_symlink(command, **kwargs):
+                path.unlink()
+                path.symlink_to(target)
+                return CompletedProcess(command, 0)
+
+            with patch.object(bridge.subprocess, 'run', side_effect=swap_to_symlink):
+                with self.assertRaisesRegex(ValueError, 'symlinked'):
+                    bridge.install(directory)
+            self.assertTrue(path.is_symlink())
+            self.assertEqual(target.read_text(), source)
+            self.assertEqual(list(directory.iterdir()), [path])
+
+    def test_dangling_and_valid_backup_symlinks_are_never_followed(self):
+        source = ('  property var shell: null\n'
+                  'backgroundUrl: root.locked && !root.sessionLockXray ? root.backgroundUrl : ""\n'
+                  '          backgroundPath: root.backgroundPath\n'
+                  '        backgroundPath: root.backgroundPath\n')
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            outside_missing = root / 'should-not-be-created'
+            directory = root / 'plugin'
+            directory.mkdir()
+            path = directory / 'Service.qml'
+            path.write_text(source)
+            os.chmod(path, 0o640)
+            primary_backup = directory / 'Service.qml.before-omawallswitcher'
+            primary_backup.symlink_to(outside_missing)
+
+            with patch.object(bridge.subprocess, 'run', return_value=CompletedProcess([], 0)):
+                self.assertTrue(bridge.install(directory))
+
+            self.assertFalse(outside_missing.exists())
+            self.assertTrue(primary_backup.is_symlink())
+            self.assertEqual(os.readlink(primary_backup), str(outside_missing))
+            backups = list(directory.glob('Service.qml.before-omawallswitcher.*'))
+            self.assertEqual(len(backups), 1)
+            self.assertFalse(backups[0].is_symlink())
+            self.assertEqual(backups[0].read_text(), source)
+            self.assertEqual(stat.S_IMODE(backups[0].stat().st_mode), 0o640)
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o640)
+
+            # Valid symlink at primary backup is also left untouched.
+            outside_existing = root / 'keep-me'
+            outside_existing.write_text('do not overwrite')
+            primary_backup.unlink()
+            primary_backup.symlink_to(outside_existing)
+            path.write_text(source)
+            with patch.object(bridge.subprocess, 'run', return_value=CompletedProcess([], 0)):
+                self.assertTrue(bridge.install(directory))
+            self.assertEqual(outside_existing.read_text(), 'do not overwrite')
+            self.assertTrue(primary_backup.is_symlink())
+            self.assertEqual(len(list(directory.glob('Service.qml.before-omawallswitcher.*'))), 2)

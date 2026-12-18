@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Install the optional wallpaper bridge without changing authentication code."""
 import argparse
+import errno
 import os
 from pathlib import Path
-import shutil
+import stat
 import subprocess
 import tempfile
 
@@ -79,22 +80,75 @@ def patched(source):
     return source
 
 
+def _read_regular_file(path):
+    flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
+    try:
+        fd = os.open(path, flags)
+    except (FileNotFoundError, NotADirectoryError) as error:
+        raise ValueError('Install Lock Explorer before enabling its wallpapers.') from error
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise ValueError('Refusing to modify symlinked Lock Explorer Service.qml.') from error
+        raise
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError('Lock Explorer Service.qml must be a regular file.')
+        with os.fdopen(fd, 'rb') as source:
+            fd = None
+            return source.read(), info
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def _write_backup_exclusive(directory, original_bytes, info):
+    primary = directory / 'Service.qml.before-omawallswitcher'
+    mode = stat.S_IMODE(info.st_mode)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0)
+    backup = primary
+    try:
+        fd = os.open(primary, flags, mode)
+    except OSError as error:
+        if error.errno not in (errno.EEXIST, errno.ELOOP):
+            raise
+        # Keep every earlier backup and never follow existing or dangling links.
+        fd, name = tempfile.mkstemp(prefix=primary.name + '.', dir=directory)
+        backup = Path(name)
+    try:
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, 'wb') as output:
+            fd = None
+            output.write(original_bytes)
+            output.flush()
+            os.fsync(output.fileno())
+            if os.utime in os.supports_fd:
+                os.utime(output.fileno(), ns=(info.st_atime_ns, info.st_mtime_ns))
+    except BaseException:
+        if fd is not None:
+            os.close(fd)
+        backup.unlink(missing_ok=True)
+        raise
+    return backup
+
+
 def install(directory):
     path = directory / 'Service.qml'
-    if not path.is_file():
-        raise ValueError('Install Lock Explorer before enabling its wallpapers.')
-    original = path.read_text()
+    original_bytes, info = _read_regular_file(path)
+    original = original_bytes.decode('utf-8')
     result = patched(original)
     if result == original:
         return False
     with tempfile.NamedTemporaryFile(
-        mode='w', prefix='.omawallswitcher-', suffix='.qml', dir=directory, delete=False
+        mode='w', encoding='utf-8', prefix='.omawallswitcher-', suffix='.qml',
+        dir=directory, delete=False,
     ) as staged_file:
         staged = Path(staged_file.name)
         try:
             staged_file.write(result)
             staged_file.flush()
             os.fsync(staged_file.fileno())
+            os.fchmod(staged_file.fileno(), stat.S_IMODE(info.st_mode))
             staged_file.close()
             # Parse without loading or executing the lock service.
             validation = subprocess.run(
@@ -103,16 +157,12 @@ def install(directory):
             )
             if validation.returncode:
                 raise ValueError('Lock Explorer bridge QML validation failed: ' + validation.stderr.strip())
-            if path.read_text() != original:
+            current_bytes, current_info = _read_regular_file(path)
+            if (current_bytes != original_bytes
+                    or current_info.st_dev != info.st_dev
+                    or current_info.st_ino != info.st_ino):
                 raise ValueError('Lock Explorer changed during validation. Retry the bridge installation.')
-            shutil.copymode(path, staged)
-            backup = path.with_name('Service.qml.before-omawallswitcher')
-            if backup.exists():
-                # Keep every earlier backup when a plugin update replaces the bridge.
-                fd, name = tempfile.mkstemp(prefix=backup.name + '.', dir=directory)
-                os.close(fd)
-                backup = Path(name)
-            shutil.copy2(path, backup)
+            _write_backup_exclusive(directory, original_bytes, current_info)
             staged.replace(path)
         finally:
             staged.unlink(missing_ok=True)

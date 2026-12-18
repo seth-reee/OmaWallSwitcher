@@ -30,7 +30,7 @@ class SlideshowTests(unittest.TestCase):
     def test_bridge_restart_only_when_installed(self):
         # Exercise the real helper while keeping all filesystem and process effects mocked.
         with patch.object(slideshow.runpy, 'run_path') as module, \
-                patch.object(slideshow.subprocess, 'run') as run, \
+                patch.object(slideshow.subprocess, 'run', return_value=slideshow.subprocess.CompletedProcess([], 0, 'ok\n', '')) as run, \
                 patch.object(slideshow.shutil, 'which', return_value='/usr/bin/omarchy'):
             install = module.return_value.__getitem__.return_value
             install.return_value = False
@@ -39,9 +39,22 @@ class SlideshowTests(unittest.TestCase):
             install.return_value = True
             original_ensure_lock_bridge()
             command = run.call_args.args[0]
-            self.assertEqual(command[:2], ['systemd-run', '--user'])
-            self.assertIn('--on-active=2s', command)
-            self.assertEqual(command[-3:], ['/usr/bin/omarchy', 'restart', 'shell'])
+            self.assertEqual(command, ['hyprctl', 'dispatch',
+                                       'hl.dsp.exec_cmd("sleep 2; omarchy restart shell")'])
+
+            run.reset_mock()
+            run.side_effect = [slideshow.subprocess.CompletedProcess([], 1, '', 'Invalid dispatcher'),
+                               slideshow.subprocess.CompletedProcess([], 0, 'ok\n', '')]
+            original_ensure_lock_bridge()
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(run.call_args.args[0], ['hyprctl', 'dispatch', 'exec',
+                                                   'sleep 2; omarchy restart shell'])
+
+            run.reset_mock()
+            with patch.object(slideshow.shutil, 'which', side_effect=lambda name: '/usr/bin/omarchy' if name == 'omarchy' else None):
+                with self.assertRaisesRegex(ValueError, 'Restart the Omarchy shell'):
+                    original_ensure_lock_bridge()
+            run.assert_not_called()
 
     def test_failed_bridge_install_does_not_enable_setting(self):
         slideshow.save({'lockScreenSupport': False})

@@ -93,12 +93,17 @@ def ensure_lock_bridge():
     if bridge['install'](directory):
         # Run outside the shell's process tree, after the setting is saved.
         # Authentication services survive plugin rescans.
-        command = shutil.which('omarchy')
-        if not command:
+        if not shutil.which('omarchy') or not shutil.which('hyprctl'):
             raise ValueError('Bridge installed. Restart the Omarchy shell to activate it.')
-        subprocess.run(['systemd-run', '--user', '--collect', '--quiet',
-                        '--on-active=2s', command, 'restart', 'shell'], check=True,
-                       capture_output=True, text=True, timeout=15)
+        command = 'sleep 2; omarchy restart shell'
+        result = subprocess.run(['hyprctl', 'dispatch', f'hl.dsp.exec_cmd("{command}")'],
+                                capture_output=True, text=True, timeout=15)
+        if result.returncode or result.stdout.strip() != 'ok':
+            # Older Hyprland releases use the original exec dispatcher syntax.
+            result = subprocess.run(['hyprctl', 'dispatch', 'exec', command],
+                                    capture_output=True, text=True, timeout=15)
+        if result.returncode or result.stdout.strip() != 'ok':
+            raise ValueError('Bridge installed. Restart the Omarchy shell to activate it.')
 
 
 def clipboard_minutes(command=None, timeout=1.0):

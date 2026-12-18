@@ -9,7 +9,9 @@ transitions.
 ## Install
 
 Uses Omarchy's bundled Quickshell, Python 3, Python GObject bindings, and
-XDG desktop portal. No additional dialog package or manual setup is required.
+XDG desktop portal. It also uses `wl-paste` for interval paste, `notify-send`
+for error notifications, and Hyprland's `hyprctl` and Qt's `qmlformat` for the
+optional Lock Explorer integration. No additional dialog package or manual setup is required.
 Folder selection uses your system's configured file chooser.
 
 ```sh
@@ -17,7 +19,7 @@ omarchy plugin add https://github.com/seth-reee/OmaWallSwitcher.git --enable
 ```
 
 Choose the `right` bar section when prompted. Click the wallpaper icon, then
-**Choose folder…** to select your images. Type the rotation interval in
+**Choose…** to select your images. Type the rotation interval in
 **Minutes between wallpapers** (1–1440, default: five minutes). Press Enter or
 leave the field to save.
 
@@ -70,14 +72,15 @@ is needed.
 - Enabling the option checks Lock Explorer's installed `Service.qml` and adds
   the wallpaper bridge if it is missing. The same check runs when OmaWallSwitcher
   starts with this option enabled. Lock Explorer must already be installed.
-- Before patching, the installer verifies the expected integration points and
-  backs up the original file as `Service.qml.before-omawallswitcher` beside it.
-  Later installations preserve existing backups and create a separate backup.
-  Unsupported layouts produce an error without changing Lock Explorer or enabling
-  a previously disabled option. The bridge changes wallpaper sources; it does
-  not change password handling or authentication.
-- When a bridge is installed, OmaWallSwitcher schedules a shell restart after
-  two seconds. A full restart is needed because Omarchy keeps the lock service
+- Before patching, the installer verifies the expected integration points,
+  refuses to modify a symlinked `Service.qml`, and creates an exclusive backup
+  of the original file as `Service.qml.before-omawallswitcher` beside it without
+  following symlinks. Later installations preserve existing backups and create a
+  separate backup. Unsupported layouts produce an error without changing Lock
+  Explorer or enabling a previously disabled option. The bridge changes
+  wallpaper sources; it does not change password handling or authentication.
+- When a bridge is installed, OmaWallSwitcher schedules a shell restart through
+  Hyprland after two seconds. A full restart is needed because Omarchy keeps the lock service
   loaded across plugin rescans. The bar briefly reloads. Omarchy refuses this
   restart while the session is securely locked; unlock and run
   `omarchy restart shell` if installation happened while locked.
