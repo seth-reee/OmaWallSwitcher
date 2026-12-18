@@ -11,8 +11,8 @@ transitions.
 Uses Omarchy's bundled Quickshell, Python 3, Python GObject bindings, and
 XDG desktop portal. It also uses `wl-paste` for interval paste, `notify-send`
 for error notifications, and Hyprland's `hyprctl` and Qt's `qmlformat` for the
-optional Lock Explorer integration. No additional dialog package or manual setup is required.
-Folder selection uses your system's configured file chooser.
+optional Lock Explorer integration. Folder selection uses your system's configured
+file chooser, with no additional dialog package required.
 
 ```sh
 omarchy plugin add https://github.com/seth-reee/OmaWallSwitcher.git --enable
@@ -27,10 +27,10 @@ Images cycle in filename order. Add images directly to the selected folder;
 subfolders are not included. Supported formats are JPG, JPEG, PNG, WebP, BMP,
 and AVIF, depending on your installed Qt image plugins.
 
-**Use current theme** selects the active theme's `backgrounds` folder and starts
+**Theme** selects the active theme's `backgrounds` folder and starts
 its slideshow. This is a one-time selection; click again after switching themes.
 An empty or missing theme folder leaves the previous selection unchanged.
-**Clear folder** stops the slideshow and removes its wallpaper overlay, revealing
+**Clear** stops the slideshow and removes its wallpaper overlay, revealing
 Omarchy's normal background. It preserves the interval and fitting preferences.
 
 ## Controls
@@ -38,7 +38,7 @@ Omarchy's normal background. It preserves the interval and fitting preferences.
 | Action | Result |
 | --- | --- |
 | Left-click the bar icon | Open slideshow controls |
-| Middle-click the bar icon | Pause or resume |
+| Middle-click the bar icon | Pause or resume (choose a folder if none is selected) |
 | Right-click the bar icon | Open the system folder picker |
 | Double-left-click empty desktop | Next image on all monitors, even while paused |
 | Double-right-click empty desktop | Open Omarchy's theme selector |
@@ -56,6 +56,9 @@ next image, and four fitting modes:
 Vertical and horizontal fitting add black bars or crop overflow as needed.
 Settings apply to all monitors and are saved across restarts. The slideshow
 restarts from the first filename when the shell restarts.
+
+Use Ctrl+V or Shift+Insert to paste an interval. Only integers from 1–1440 are
+accepted. Context-menu and middle-button paste are disabled in this field.
 
 ## Optional Lock Explorer support
 
@@ -80,9 +83,9 @@ is needed.
   Explorer or enabling a previously disabled option. The bridge changes
   wallpaper sources; it does not change password handling or authentication.
 - When a bridge is installed, OmaWallSwitcher schedules a shell restart through
-  Hyprland after two seconds. A full restart is needed because Omarchy keeps the lock service
-  loaded across plugin rescans. The bar briefly reloads. Omarchy refuses this
-  restart while the session is securely locked; unlock and run
+  Hyprland after two seconds. A full restart is needed because Omarchy keeps the
+  lock service loaded across plugin rescans. The bar briefly reloads. Omarchy
+  refuses this restart while the session is securely locked; unlock and run
   `omarchy restart shell` if installation happened while locked.
 - OmaWallSwitcher publishes the image actually displayed on each monitor to
   `$XDG_RUNTIME_DIR/omawallswitcher-lock-wallpapers.json`. It refreshes this local
@@ -136,7 +139,3 @@ Your image folder is never modified. Saved preferences remain in
 [Omarchy](https://github.com/basecamp/omarchy). Inspired by
 [Omawall](https://github.com/matjam/omawall) and
 [wallpaper-omarchy-manager](https://github.com/guiestrela/wallpaper-omarchy-manager).
-
-Interval paste uses an isolated helper with a five-byte read cap and a one-second
-timeout. Only integers from 1–1440 are accepted. Use Ctrl+V or Shift+Insert;
-context-menu and middle-button paste are disabled for this field.
