@@ -13,13 +13,20 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('slideshow', ROOT / 'slideshow.py')
 slideshow = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(slideshow)
-original_ensure_lock_bridge = slideshow.ensure_lock_bridge
 
 
 class SlideshowTests(unittest.TestCase):
+    def make_fake_home(self):
+        home = self.folder / 'home'
+        current_dir = home / '.local/state/omarchy/current'
+        current_dir.mkdir(parents=True)
+        link = current_dir / 'background'
+        return home, link
+
     def test_lock_screen_setting_is_explicit_and_preserves_config(self):
         slideshow.save({'folder': '/wallpapers', 'paused': True})
-        self.run_action('lock-screen', '--enabled', 'true')
+        with patch.object(slideshow.shutil, 'which', return_value='/usr/bin/omarchy-theme-bg-set'):
+            self.run_action('lock-screen', '--enabled', 'true')
         self.assertTrue(slideshow.load()['lockScreenSupport'])
         self.assertEqual(slideshow.load()['folder'], '/wallpapers')
         self.run_action('lock-screen', '--enabled', 'false')
@@ -27,51 +34,169 @@ class SlideshowTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.run_action('lock-screen')
 
-    def test_bridge_restart_only_when_installed(self):
-        # Exercise the real helper while keeping all filesystem and process effects mocked.
-        with patch.object(slideshow.runpy, 'run_path') as module, \
-                patch.object(slideshow.subprocess, 'run', return_value=slideshow.subprocess.CompletedProcess([], 0, 'ok\n', '')) as run, \
-                patch.object(slideshow.shutil, 'which', return_value='/usr/bin/omarchy'):
-            install = module.return_value.__getitem__.return_value
-            install.return_value = False
-            original_ensure_lock_bridge()
-            run.assert_not_called()
-            install.return_value = True
-            original_ensure_lock_bridge()
-            command = run.call_args.args[0]
-            self.assertEqual(command, ['hyprctl', 'dispatch',
-                                       'hl.dsp.exec_cmd("sleep 2; omarchy restart shell")'])
-
-            run.reset_mock()
-            run.side_effect = [slideshow.subprocess.CompletedProcess([], 1, '', 'Invalid dispatcher'),
-                               slideshow.subprocess.CompletedProcess([], 0, 'ok\n', '')]
-            original_ensure_lock_bridge()
-            self.assertEqual(run.call_count, 2)
-            self.assertEqual(run.call_args.args[0], ['hyprctl', 'dispatch', 'exec',
-                                                   'sleep 2; omarchy restart shell'])
-
-            run.reset_mock()
-            with patch.object(slideshow.shutil, 'which', side_effect=lambda name: '/usr/bin/omarchy' if name == 'omarchy' else None):
-                with self.assertRaisesRegex(ValueError, 'Restart the Omarchy shell'):
-                    original_ensure_lock_bridge()
-            run.assert_not_called()
-
-    def test_failed_bridge_install_does_not_enable_setting(self):
-        slideshow.save({'lockScreenSupport': False})
-        self.ensure_bridge.side_effect = ValueError('Unsupported Lock Explorer version')
-        with self.assertRaises(ValueError):
-            self.run_action('lock-screen', '--enabled', 'true')
+    def test_lock_screen_enable_requires_bg_helper_and_fails_safely(self):
+        paths = self.populate()
+        slideshow.save({'folder': str(self.folder), 'lockScreenSupport': False})
+        with patch.object(slideshow.shutil, 'which', return_value=None):
+            with self.assertRaisesRegex(ValueError, 'omarchy-theme-bg-set'):
+                self.run_action('lock-screen', '--enabled', 'true')
         self.assertFalse(slideshow.load()['lockScreenSupport'])
-        self.run_action('lock-screen', '--enabled', 'false')
-        self.assertEqual(self.ensure_bridge.call_count, 1)
+
+        home, _ = self.make_fake_home()
+        failed = slideshow.subprocess.CompletedProcess([], 1, '', 'switch failed')
+        with patch.object(slideshow.Path, 'home', return_value=home), \
+                patch.object(slideshow.shutil, 'which', return_value='/usr/bin/omarchy-theme-bg-set'), \
+                patch.object(slideshow.subprocess, 'run', return_value=failed):
+            with self.assertRaisesRegex(ValueError, 'switch failed'):
+                self.run_action('lock-screen', '--enabled', 'true', '--path', paths[0])
+        self.assertFalse(slideshow.load()['lockScreenSupport'])
+
+    def test_lock_screen_sync_tracks_previous_and_restores_on_disable(self):
+        paths = self.populate()
+        home, link = self.make_fake_home()
+        theme_bg = home / 'theme.webp'
+        theme_bg.touch()
+        link.symlink_to(theme_bg)
+        slideshow.save({'folder': str(self.folder), 'lockScreenSupport': False})
+
+        applied = []
+
+        def fake_run(command, **kwargs):
+            applied.append(command)
+            if link.exists() or link.is_symlink():
+                link.unlink()
+            link.symlink_to(command[1])
+            return slideshow.subprocess.CompletedProcess(command, 0, '', '')
+
+        with patch.object(slideshow.Path, 'home', return_value=home), \
+                patch.object(slideshow.shutil, 'which', return_value='/usr/bin/omarchy-theme-bg-set'), \
+                patch.object(slideshow.subprocess, 'run', side_effect=fake_run):
+            self.run_action('lock-screen', '--enabled', 'true', '--path', paths[0])
+            self.assertEqual(applied, [['/usr/bin/omarchy-theme-bg-set', paths[0]]])
+            config = slideshow.load()
+            self.assertTrue(config['lockScreenSupport'])
+            self.assertEqual(config['previousBackground'], str(theme_bg.resolve()))
+            self.assertEqual(config['syncedLockBackground'], paths[0])
+
+            # Advancing keeps the original theme background as previousBackground.
+            self.run_action('sync-lock-wallpaper', '--path', paths[1])
+            self.assertEqual(applied[-1], ['/usr/bin/omarchy-theme-bg-set', paths[1]])
+            self.assertEqual(slideshow.load()['previousBackground'], str(theme_bg.resolve()))
+            self.assertEqual(slideshow.load()['syncedLockBackground'], paths[1])
+
+            # Re-syncing the already active background is a no-op.
+            self.run_action('sync-lock-wallpaper', '--path', paths[1])
+            self.assertEqual(len(applied), 2)
+
+            # Disabling restores the saved theme background and clears tracking fields.
+            self.run_action('lock-screen', '--enabled', 'false')
+            self.assertEqual(applied[-1], ['/usr/bin/omarchy-theme-bg-set', str(theme_bg.resolve())])
+            config = slideshow.load()
+            self.assertFalse(config['lockScreenSupport'])
+            self.assertNotIn('previousBackground', config)
+            self.assertNotIn('syncedLockBackground', config)
+
+    def test_lock_screen_respects_external_background_changes(self):
+        paths = self.populate()
+        home, link = self.make_fake_home()
+        theme1 = home / 'theme1.webp'
+        theme2 = home / 'theme2.webp'
+        theme3 = home / 'theme3.webp'
+        for item in (theme1, theme2, theme3):
+            item.touch()
+        link.symlink_to(theme1)
+        slideshow.save({'folder': str(self.folder), 'lockScreenSupport': True})
+
+        applied = []
+
+        def fake_run(command, **kwargs):
+            applied.append(command[1])
+            if link.exists() or link.is_symlink():
+                link.unlink()
+            link.symlink_to(command[1])
+            return slideshow.subprocess.CompletedProcess(command, 0, '', '')
+
+        with patch.object(slideshow.Path, 'home', return_value=home), \
+                patch.object(slideshow.shutil, 'which', return_value='/usr/bin/omarchy-theme-bg-set'), \
+                patch.object(slideshow.subprocess, 'run', side_effect=fake_run):
+            self.run_action('sync-lock-wallpaper', '--path', paths[0])
+            self.assertEqual(slideshow.load()['previousBackground'], str(theme1.resolve()))
+
+            # User switches themes outside OmaWallSwitcher; next tick records theme2.
+            link.unlink()
+            link.symlink_to(theme2)
+            self.run_action('sync-lock-wallpaper', '--path', paths[1])
+            self.assertEqual(slideshow.load()['previousBackground'], str(theme2.resolve()))
+
+            # User switches to theme3, then disables lock sync; theme3 is not overwritten.
+            link.unlink()
+            link.symlink_to(theme3)
+            applied.clear()
+            self.run_action('lock-screen', '--enabled', 'false')
+            self.assertEqual(applied, [])
+            self.assertEqual(link.resolve(), theme3.resolve())
+
+    def test_clear_restores_previous_background_and_preserves_lock_preference(self):
+        paths = self.populate()
+        home, link = self.make_fake_home()
+        theme_bg = home / 'theme.webp'
+        theme_bg.touch()
+        link.symlink_to(theme_bg)
+        slideshow.save({'folder': str(self.folder), 'lockScreenSupport': True, 'minutes': 12})
+
+        applied = []
+
+        def fake_run(command, **kwargs):
+            applied.append(command[1])
+            if link.exists() or link.is_symlink():
+                link.unlink()
+            link.symlink_to(command[1])
+            return slideshow.subprocess.CompletedProcess(command, 0, '', '')
+
+        with patch.object(slideshow.Path, 'home', return_value=home), \
+                patch.object(slideshow.shutil, 'which', return_value='/usr/bin/omarchy-theme-bg-set'), \
+                patch.object(slideshow.subprocess, 'run', side_effect=fake_run):
+            self.run_action('sync-lock-wallpaper', '--path', paths[0])
+            self.run_action('clear')
+        self.assertEqual(applied, [paths[0], str(theme_bg.resolve())])
+        config = slideshow.load()
+        self.assertEqual(config, {'folder': '', 'lockScreenSupport': True, 'minutes': 12, 'paused': True})
+
+    def test_sync_lock_wallpaper_validates_paths_and_handles_missing_restore_target(self):
+        paths = self.populate()
+        home, link = self.make_fake_home()
+        outside = home / 'outside.png'
+        outside.touch()
+        slideshow.save({'folder': str(self.folder), 'lockScreenSupport': False})
+
+        with patch.object(slideshow.Path, 'home', return_value=home), \
+                patch.object(slideshow.subprocess, 'run') as run:
+            # Disabled setting is a no-op.
+            self.run_action('sync-lock-wallpaper', '--path', paths[0])
+            run.assert_not_called()
+
+            slideshow.save({'folder': str(self.folder), 'lockScreenSupport': True})
+            with self.assertRaises(ValueError):
+                self.run_action('sync-lock-wallpaper', '--path', 'relative.jpg')
+            with self.assertRaises(ValueError):
+                self.run_action('sync-lock-wallpaper', '--path', '/etc/passwd')
+            # A stale path from another folder is ignored without invoking omarchy-theme-bg-set.
+            self.run_action('sync-lock-wallpaper', '--path', str(outside))
+            run.assert_not_called()
+
+            # Missing previousBackground target on disable exits cleanly.
+            missing = home / 'deleted.webp'
+            link.symlink_to(paths[0])
+            slideshow.save({'folder': str(self.folder), 'lockScreenSupport': True,
+                            'previousBackground': str(missing), 'syncedLockBackground': paths[0]})
+            self.run_action('lock-screen', '--enabled', 'false')
+            run.assert_not_called()
+            self.assertFalse(slideshow.load()['lockScreenSupport'])
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.folder = Path(self.temporary.name)
-        bridge_patch = patch.object(slideshow, 'ensure_lock_bridge')
-        self.ensure_bridge = bridge_patch.start()
-        self.addCleanup(bridge_patch.stop)
         config_patch = patch.object(slideshow, 'CONFIG', self.folder / 'settings.json')
         config_patch.start()
         self.addCleanup(config_patch.stop)

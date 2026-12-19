@@ -75,7 +75,7 @@ Ui.BarWidget {
             Text {
                 width: parent.width
                 textFormat: Text.PlainText
-                text: root.service?.bridgeError || root.service?.error || root.service?.folder || "Choose an image folder to start."
+                text: root.service?.lockError || root.service?.error || root.service?.folder || "Choose an image folder to start."
                 elide: Text.ElideMiddle
                 color: root.bar.foreground
                 font.family: Style.font.family
@@ -193,7 +193,8 @@ Ui.BarWidget {
             }
             Row {
                 Ui.Button {
-                    text: "Lock Explorer wallpapers"
+                    text: "Lock screen wallpaper"
+                    tooltipText: "Sync the current slideshow wallpaper to Omarchy’s lock screen"
                     foreground: root.bar.foreground
                     bordered: true
                     selected: root.service?.lockScreenSupport || false

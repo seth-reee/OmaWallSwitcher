@@ -11,47 +11,50 @@ Item {
     property int minutes: 5
     property bool paused: false
     property bool lockScreenSupport: false
-    property var displayedWallpapers: ({})
-    function publishLockWallpapers() {
-        var monitors = {}
-        if (lockScreenSupport && folder) {
-            for (var screen of Quickshell.screens) {
-                if (displayedWallpapers[screen.name]) monitors[screen.name] = displayedWallpapers[screen.name]
-            }
+    property string primaryWallpaper: ""
+    property string pendingLockSyncPath: ""
+    property string lockError: ""
+
+    function queueLockWallpaperSync() {
+        if (!lockScreenSupport || !folder || !primaryWallpaper) {
+            pendingLockSyncPath = ""
+            return
         }
-        lockWallpapers.setText(JSON.stringify({version: 1, updated: Date.now(), monitors: monitors}))
+        if (lockSync.running || control.running) {
+            pendingLockSyncPath = primaryWallpaper
+            return
+        }
+        startLockSync(primaryWallpaper)
     }
-    onDisplayedWallpapersChanged: publishLockWallpapers()
+    function startLockSync(path) {
+        pendingLockSyncPath = ""
+        lockSync.command = ["python3", helper, "sync-lock-wallpaper", "--path", path]
+        lockSync.running = true
+    }
+    function rememberPrimaryWallpaper(path) {
+        primaryWallpaper = path
+    }
+    onPrimaryWallpaperChanged: queueLockWallpaperSync()
     onLockScreenSupportChanged: {
-        publishLockWallpapers()
-        if (lockScreenSupport && !bridgeCheck.running) bridgeCheck.running = true
+        if (lockScreenSupport) queueLockWallpaperSync()
+        else {
+            pendingLockSyncPath = ""
+            lockError = ""
+        }
     }
-    onFolderChanged: publishLockWallpapers()
-    FileView {
-        id: lockWallpapers
-        path: Quickshell.env("XDG_RUNTIME_DIR") + "/omawallswitcher-lock-wallpapers.json"
-        atomicWrites: true
-        printErrors: false
-    }
-    Timer {
-        interval: 30000
-        repeat: true
-        running: root.lockScreenSupport && root.folder !== ""
-        onTriggered: root.publishLockWallpapers()
-    }
-    function wallpaperForScreen(name) {
-        if (!lockScreenSupport || !folder) return ""
-        return displayedWallpapers[name] || ""
+    onFolderChanged: {
+        if (!folder) {
+            primaryWallpaper = ""
+            pendingLockSyncPath = ""
+        }
     }
     function setLockScreenSupport(enabled) {
         if (control.running) return
-        control.command = ["python3", helper, "lock-screen", "--enabled", enabled ? "true" : "false"]
+        if (!enabled) pendingLockSyncPath = ""
+        var command = ["python3", helper, "lock-screen", "--enabled", enabled ? "true" : "false"]
+        if (enabled && primaryWallpaper) command.push("--path", primaryWallpaper)
+        control.command = command
         control.running = true
-    }
-    function rememberWallpaper(name, path) {
-        var updated = Object.assign({}, displayedWallpapers)
-        updated[name] = path
-        displayedWallpapers = updated
     }
     property string fit: "normal"
     property var wallpapers: []
@@ -86,7 +89,8 @@ Item {
         if (control.running) return
         advance.running = false
         wallpapers = []
-        displayedWallpapers = ({})
+        primaryWallpaper = ""
+        pendingLockSyncPath = ""
         count = 0
         control.command = ["python3", helper, "clear"]
         control.running = true
@@ -127,8 +131,11 @@ Item {
                 if (!root.folder) {
                     advance.running = false
                     root.wallpapers = []
-                    root.displayedWallpapers = ({})
+                    root.primaryWallpaper = ""
+                    root.pendingLockSyncPath = ""
                     root.count = 0
+                } else if (root.pendingLockSyncPath) {
+                    Qt.callLater(root.queueLockWallpaperSync)
                 }
             } catch (e) { root.error = "Invalid slideshow configuration" }
         }
@@ -156,19 +163,21 @@ Item {
         stderr: StdioCollector { onStreamFinished: if (text.trim()) root.error = text.trim() }
         onExited: function(code) { if (code !== 0 && !root.error) root.error = "Could not set wallpaper" }
     }
-    property string bridgeError: ""
     Process {
-        id: bridgeCheck
-        command: ["python3", root.helper, "ensure-lock-bridge"]
-        stderr: StdioCollector { onStreamFinished: root.bridgeError = text.trim() }
+        id: lockSync
+        stderr: StdioCollector { onStreamFinished: root.lockError = text.trim() }
         onExited: function(code) {
-            if (code !== 0) root.bridgeError = root.bridgeError || "Could not install Lock Explorer bridge"
-            else root.bridgeError = ""
+            if (code !== 0) root.lockError = root.lockError || "Could not update lock screen wallpaper"
+            else root.lockError = ""
+            if (root.pendingLockSyncPath && root.lockScreenSupport && root.folder && !control.running) {
+                var nextPath = root.pendingLockSyncPath
+                root.startLockSync(nextPath)
+            }
         }
     }
     Process {
         id: control
-        stderr: StdioCollector { onStreamFinished: root.bridgeError = text.trim() }
+        stderr: StdioCollector { onStreamFinished: root.lockError = text.trim() }
         onExited: root.reloadConfig()
     }
     Connections {
@@ -196,7 +205,7 @@ Item {
                 fit: root.fit
                 path: wallpaper
                 pixelRatio: modelData.devicePixelRatio
-                onDisplayedPathChanged: root.rememberWallpaper(modelData.name, displayedPath)
+                onDisplayedPathChanged: if (screenIndex === 0) root.rememberPrimaryWallpaper(displayedPath)
                 onLoadFailed: function(path) { root.error = "Could not load wallpaper: " + path }
             }
             MouseArea {
@@ -220,7 +229,7 @@ Item {
         function status(): string {
             return JSON.stringify({folder: root.folder, minutes: root.minutes, paused: root.paused,
                                    fit: root.fit, wallpapers: root.wallpapers, count: root.count, error: root.error,
-                                   lockScreenSupport: root.lockScreenSupport, bridgeError: root.bridgeError})
+                                   lockScreenSupport: root.lockScreenSupport, lockError: root.lockError})
         }
     }
 }

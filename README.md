@@ -10,8 +10,8 @@ transitions.
 
 Uses Omarchy's bundled Quickshell, Python 3, Python GObject bindings, and
 XDG desktop portal. It also uses `wl-paste` for interval paste, `notify-send`
-for error notifications, and Hyprland's `hyprctl` and Qt's `qmlformat` for the
-optional Lock Explorer integration. Folder selection uses your system's configured
+for error notifications, and Omarchy's `omarchy-theme-bg-set` for optional lock
+screen wallpaper syncing. Folder selection uses your system's configured
 file chooser, with no additional dialog package required.
 
 ```sh
@@ -60,54 +60,40 @@ restarts from the first filename when the shell restarts.
 Use Ctrl+V or Shift+Insert to paste an interval. Only integers from 1–1440 are
 accepted. Context-menu and middle-button paste are disabled in this field.
 
-## Optional Lock Explorer support
+## Optional lock screen wallpaper
 
-With [Lock Explorer](https://github.com/SirJul1337/omarchy-lock-explorer), each
-monitor's lock screen can show its current slideshow wallpaper, including during
-the unlock fade.
+Turn on **Lock screen wallpaper** in the OmaWallSwitcher popup to keep your lock
+screen aligned with the active slideshow instead of the hidden theme wallpaper.
+This option is off by default and works with both Omarchy's built-in lock screen
+and [Lock Explorer](https://github.com/SirJul1337/omarchy-lock-explorer) without
+modifying any other plugin's files.
 
-After installing both plugins, turn on **Lock Explorer wallpapers** in the
-OmaWallSwitcher popup. This option is off by default. No manual bridge command
-is needed.
+### How it works
 
-### How the bridge works
+- When enabled, OmaWallSwitcher syncs the primary monitor's active slideshow
+  image to Omarchy's current background using `omarchy-theme-bg-set`
+  (`~/.local/state/omarchy/current/background`).
+- Because Omarchy's current background is a single system-wide image, multi-monitor
+  setups continue showing different wallpapers on each desktop monitor while the
+  lock screen displays the primary monitor's current slideshow wallpaper across
+  monitors.
+- Lock screen plugins keep their own cropping, blur, dim, and design settings.
+  OmaWallSwitcher shares the image file, not slideshow fitting modes.
+- Before overwriting Omarchy's current background, OmaWallSwitcher records the
+  previous background path. Turning **Lock screen wallpaper** off or clicking
+  **Clear** restores that previous background automatically, unless you switched
+  themes or changed the background outside OmaWallSwitcher in the meantime.
+- Sync errors appear in the OmaWallSwitcher popup without stopping the desktop
+  slideshow.
 
-- Enabling the option checks Lock Explorer's installed `Service.qml` and adds
-  the wallpaper bridge if it is missing. The same check runs when OmaWallSwitcher
-  starts with this option enabled. Lock Explorer must already be installed.
-- Before patching, the installer verifies the expected integration points,
-  refuses to modify a symlinked `Service.qml`, and creates an exclusive backup
-  of the original file as `Service.qml.before-omawallswitcher` beside it without
-  following symlinks. Later installations preserve existing backups and create a
-  separate backup. Unsupported layouts produce an error without changing Lock
-  Explorer or enabling a previously disabled option. The bridge changes
-  wallpaper sources; it does not change password handling or authentication.
-- When a bridge is installed, OmaWallSwitcher schedules a shell restart through
-  Hyprland after two seconds. A full restart is needed because Omarchy keeps the
-  lock service loaded across plugin rescans. The bar briefly reloads. Omarchy
-  refuses this restart while the session is securely locked; unlock and run
-  `omarchy restart shell` if installation happened while locked.
-- OmaWallSwitcher publishes the image actually displayed on each monitor to
-  `$XDG_RUNTIME_DIR/omawallswitcher-lock-wallpapers.json`. It refreshes this local
-  state when wallpapers change and every 30 seconds. Lock Explorer watches the
-  file and uses the matching monitor's path for the lock screen, full-screen
-  preview, and unlock background.
-- If a monitor has no slideshow image, sharing is disabled, or the state is more
-  than 90 seconds old, Lock Explorer falls back to its normal theme wallpaper.
-  This prevents a stopped or removed slideshow from leaving a stale lock image.
+If you enabled the older Lock Explorer bridge in versions 1.1.2–1.1.6, restore
+Lock Explorer's clean checkout so `omarchy plugin update` can fast-forward it:
 
-Lock Explorer keeps its own cropping, blur, and dim settings. Designs without a
-wallpaper stay as designed. The bridge shares images, not slideshow fitting modes.
-
-If a Lock Explorer update removes the bridge, toggle **Lock Explorer wallpapers**
-off and on to reinstall it, or restart the shell with the option enabled. An
-already installed bridge is left alone and does not trigger another restart.
-Installation errors appear in the OmaWallSwitcher popup.
-
-To stop sharing, turn off the option. The bridge can remain installed and will
-fall back to the theme wallpaper. Backups remain beside Lock Explorer's
-`Service.qml`; restoring one manually should only be done against the matching
-Lock Explorer version.
+```sh
+git -C ~/.config/omarchy/plugins/io.github.sirjul1337.lock-explorer checkout -- Service.qml
+rm -f ~/.config/omarchy/plugins/io.github.sirjul1337.lock-explorer/Service.qml.before-omawallswitcher*
+omarchy restart shell
+```
 
 ## Update or remove
 
