@@ -86,14 +86,29 @@ modifying any other plugin's files.
 - Sync errors appear in the OmaWallSwitcher popup without stopping the desktop
   slideshow.
 
-If you enabled the older Lock Explorer bridge in versions 1.1.2–1.1.6, restore
-Lock Explorer's clean checkout so `omarchy plugin update` can fast-forward it:
+### Repair a previous Lock Explorer integration
+
+If you enabled the bridge in 1.1.2–1.1.6, upgrading can leave edits in Lock
+Explorer's tracked `Service.qml` that block its updates. After updating
+OmaWallSwitcher, check for the old bridge with this read-only command:
 
 ```sh
-git -C ~/.config/omarchy/plugins/io.github.sirjul1337.lock-explorer checkout -- Service.qml
-rm -f ~/.config/omarchy/plugins/io.github.sirjul1337.lock-explorer/Service.qml.before-omawallswitcher*
-omarchy restart shell
+python3 ~/.config/omarchy/plugins/seth.wallpaper-slideshow/repair_lock_explorer.py
 ```
+
+If detected, run the following while unlocked to remove the bridge:
+
+```sh
+python3 ~/.config/omarchy/plugins/seth.wallpaper-slideshow/repair_lock_explorer.py --apply
+```
+
+The command validates the repaired QML with Qt 6's `qmlformat`, saves a new
+`Service.qml.before-repair.*` backup beside the original, and atomically replaces
+the file. Unrelated edits and earlier backups are preserved. After successful
+removal, run `omarchy restart shell` and retry the Lock Explorer update.
+If the bridge is incomplete or modified, inspect the changes manually with
+`git -C ~/.config/omarchy/plugins/io.github.sirjul1337.lock-explorer diff HEAD -- Service.qml`.
+Keep any unrelated changes when resolving conflicts.
 
 ## Update or remove
 
